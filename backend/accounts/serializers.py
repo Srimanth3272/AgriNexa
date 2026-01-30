@@ -32,13 +32,40 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
     
     def create(self, validated_data):
         validated_data.pop('password_confirm')
+        user_type = validated_data['user_type']
+        
         user = User.objects.create_user(
             phone_number=validated_data['phone_number'],
             full_name=validated_data['full_name'],
             email=validated_data.get('email', ''),
-            user_type=validated_data['user_type'],
+            user_type=user_type,
             password=validated_data['password']
         )
+        
+        # Automatically create Farmer or Buyer profile
+        from .models import Farmer, Buyer
+        
+        if user_type == 'FARMER':
+            Farmer.objects.create(
+                user=user,
+                # Set default values - farmer can update later
+                farm_size_acres=0,
+                state='',
+                district='',
+                village='',
+                pincode=''
+            )
+        elif user_type == 'BUYER':
+            Buyer.objects.create(
+                user=user,
+                # Set default values - buyer can update later
+                business_name='',
+                business_type='WHOLESALER',  # Default
+                state='',
+                city='',
+                pincode=''
+            )
+        
         return user
 
 

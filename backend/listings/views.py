@@ -17,14 +17,75 @@ from .serializers import (
 )
 
 
-class ListingCreateView(APIView):
+class ListingCreateListView(APIView):
     """
-    Create new crop listing (Farmers only)
-    POST /api/v1/listings/create
+    Combined view for listing and creating listings (RESTful)
+    GET /api/v1/listings/ - List all active listings
+    POST /api/v1/listings/ - Create new listing (Farmers only)
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
+    
+    def get(self, request):
+        """List all active listings with search and filter"""
+        queryset = CropListing.objects.filter(listing_status='ACTIVE')
+        
+        # Filter by search
+        search = request.query_params.get('search')
+        if search:
+            queryset = queryset.filter(
+                Q(variety__icontains=search) |
+                Q(description__icontains=search) |
+                Q(farm_location__icontains=search)
+            )
+        
+        # Filter by variety
+        variety = request.query_params.get('variety')
+        if variety:
+            queryset = queryset.filter(variety__icontains=variety)
+        
+        # Filter by quality grade
+        quality_grade = request.query_params.get('quality_grade')
+        if quality_grade:
+            queryset = queryset.filter(quality_grade=quality_grade.upper())
+        
+        # Filter by state
+        state = request.query_params.get('state')
+        if state:
+            queryset = queryset.filter(farmer__state__icontains=state)
+        
+        # Filter by minimum quantity
+        min_quantity = request.query_params.get('min_quantity')
+        if min_quantity:
+            queryset = queryset.filter(quantity_quintals__gte=min_quantity)
+        
+        # Filter by price range
+        min_price = request.query_params.get('min_price')
+        max_price = request.query_params.get('max_price')
+        if min_price:
+            queryset = queryset.filter(minimum_price_per_quintal__gte=min_price)
+        if max_price:
+            queryset = queryset.filter(minimum_price_per_quintal__lte=max_price)
+        
+        queryset = queryset.select_related('farmer__user').order_by('-created_at')
+        
+        serializer = CropListingSerializer(queryset, many=True)
+        return Response({
+            'success': True,
+            'data': serializer.data
+        })
     
     def post(self, request):
+        """Create new listing (Farmers only)"""
+        # Check authentication
+        if not request.user.is_authenticated:
+            return Response({
+                'success': False,
+                'error': {
+                    'code': 'AUTHENTICATION_REQUIRED',
+                    'message': 'Authentication required'
+                }
+            }, status=status.HTTP_401_UNAUTHORIZED)
+        
         # Verify user is a farmer
         if request.user.user_type != 'FARMER':
             return Response({
@@ -69,56 +130,10 @@ class ListingCreateView(APIView):
         }, status=status.HTTP_400_BAD_REQUEST)
 
 
-class ListingListView(generics.ListAPIView):
-    """
-    List all active listings with search and filter
-    GET /api/v1/listings
-    """
-    serializer_class = CropListingSerializer
-    permission_classes = [permissions.AllowAny]
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
-    search_fields = ['variety', 'description', 'farm_location']
-    ordering_fields = ['minimum_price_per_quintal', 'created_at', 'quantity_quintals', 'auction_end_date']
-    ordering = ['-created_at']
-    
-    def get_queryset(self):
-        queryset = CropListing.objects.filter(listing_status='ACTIVE')
-        
-        # Filter by variety
-        variety = self.request.query_params.get('variety')
-        if variety:
-            queryset = queryset.filter(variety__icontains=variety)
-        
-        # Filter by quality grade
-        quality_grade = self.request.query_params.get('quality_grade')
-        if quality_grade:
-            queryset = queryset.filter(quality_grade=quality_grade.upper())
-        
-        # Filter by state
-        state = self.request.query_params.get('state')
-        if state:
-            queryset = queryset.filter(farmer__state__icontains=state)
-        
-        # Filter by minimum quantity
-        min_quantity = self.request.query_params.get('min_quantity')
-        if min_quantity:
-            queryset = queryset.filter(quantity_quintals__gte=min_quantity)
-        
-        # Filter by price range
-        min_price = self.request.query_params.get('min_price')
-        max_price = self.request.query_params.get('max_price')
-        if min_price:
-            queryset = queryset.filter(minimum_price_per_quintal__gte=min_price)
-        if max_price:
-            queryset = queryset.filter(minimum_price_per_quintal__lte=max_price)
-        
-        return queryset.select_related('farmer__user')
-
-
 class ListingDetailView(generics.RetrieveAPIView):
     """
     Get listing details
-    GET /api/v1/listings/{id}
+    GET /api/v1/listings/{id}/
     """
     serializer_class = CropListingDetailSerializer
     permission_classes = [permissions.AllowAny]
@@ -144,7 +159,7 @@ class ListingDetailView(generics.RetrieveAPIView):
 class MyListingsView(generics.ListAPIView):
     """
     Get logged-in farmer's listings
-    GET /api/v1/listings/my-listings
+    GET /api/v1/listings/my-listings/
     """
     serializer_class = CropListingSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -158,12 +173,20 @@ class MyListingsView(generics.ListAPIView):
             return CropListing.objects.filter(farmer=self.request.user.farmer_profile).order_by('-created_at')
         
         return CropListing.objects.none()
+    
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True)
+        return Response({
+            'success': True,
+            'data': serializer.data
+        })
 
 
 class UpdateListingView(APIView):
     """
     Update listing (Farmer only, own listings)
-    PATCH /api/v1/listings/{id}/update
+    PATCH /api/v1/listings/{id}/update/
     """
     permission_classes = [permissions.IsAuthenticated]
     
@@ -218,7 +241,7 @@ class UpdateListingView(APIView):
 class CancelListingView(APIView):
     """
     Cancel listing (Farmer only)
-    POST /api/v1/listings/{id}/cancel
+    POST /api/v1/listings/{id}/cancel/
     """
     permission_classes = [permissions.IsAuthenticated]
     
@@ -266,7 +289,7 @@ class CancelListingView(APIView):
 class AddQualityReportView(APIView):
     """
     Add quality report to listing
-    POST /api/v1/listings/{id}/quality-report
+    POST /api/v1/listings/{id}/quality-report/
     """
     permission_classes = [permissions.IsAuthenticated]
     
@@ -325,7 +348,7 @@ class AddQualityReportView(APIView):
 class PriceSuggestionView(APIView):
     """
     Get price suggestions based on market data
-    GET /api/v1/listings/price-suggestion
+    GET /api/v1/listings/price-suggestion/
     """
     permission_classes = [permissions.IsAuthenticated]
     
